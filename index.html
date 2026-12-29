@@ -6,11 +6,11 @@
 <title>أوتار الهوا</title>
 <link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#120b2e;--gold:#ffd48a;--rose:#ff8fb8;--violet:#a78bfa;--paper:#fff7fb}
+:root{--ink:#120b2e;--gold:#ffd48a;--rose:#ff8fb8;--violet:#a78bfa;--paper:#fff7fb;--volt:#7df9ff}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font-family:Tajawal,sans-serif}
 video,canvas,#shade{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-video{transform:scaleX(-1);opacity:.75;filter:brightness(.8) saturate(.9)}
+video{transform:scaleX(-1);opacity:.75;filter:brightness(.7) saturate(.9)}
 #shade{pointer-events:none;background:linear-gradient(#2a124ecc,transparent 30%,transparent 65%,#120b2ef0)}
 canvas{touch-action:none}
 #start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:22px;padding:28px;overflow:auto;background:var(--ink)}
@@ -25,7 +25,8 @@ button,select{font:700 1rem Tajawal,sans-serif;border:0;border-radius:99px;paddi
 option{background:var(--ink)}
 #go,#harp{background:linear-gradient(100deg,var(--gold),var(--rose));color:var(--ink)}
 #go{font-size:1.25rem;padding:16px 44px;box-shadow:0 8px 40px #ff8fb866}
-#bar{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:none;gap:6px;padding:7px;border-radius:99px;background:#1b1040c0;backdrop-filter:blur(16px);border:1px solid #ffffff22;white-space:nowrap;max-width:96vw;overflow-x:auto}
+#electric[aria-pressed=true]{background:var(--volt);color:var(--ink);box-shadow:0 0 18px var(--volt)}
+#bar{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:6px;padding:8px;border-radius:28px;background:#1b1040c0;border:1px solid #ffffff22;width:max-content;max-width:96vw}
 #msg{position:fixed;top:calc(16px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;text-align:center;padding:10px 18px;border-radius:99px;background:#1b1040c0;opacity:0;transition:opacity .4s;pointer-events:none}
 </style>
 </head>
@@ -42,11 +43,12 @@ option{background:var(--ink)}
 </div>
 <div id="bar">
   <button id="harp">قيثارة جاهزة</button>
+  <button id="electric" aria-pressed="false">⚡ جيتار إلكتريك</button>
   <select id="scale" aria-label="المقام"><option value="0,2,4,7,9">فرحان</option><option value="0,2,3,7,8">هادي</option><option value="0,1,4,5,7,8,10">حجاز</option></select>
   <button id="undo">تراجع</button><button id="clear">مسح</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,bus,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastFrame=performance.now(),NOTES,toast,uid=0;
+let W,H,ac,bus,drive,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastFrame=performance.now(),NOTES,toast,uid=0;
 function size(){const d=Math.min(1.5,devicePixelRatio||1);W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
 function say(t){$('msg').textContent=t;$('msg').style.opacity=1;clearTimeout(toast);toast=setTimeout(()=>$('msg').style.opacity=0,3500)}
@@ -57,7 +59,7 @@ function tune(){
   cache.clear();
 }
 $('scale').onchange=tune;tune();
-const hue=n=>(40-n*9+360)%360;
+const hue=n=>185+n*4;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const noteFor=(a,b)=>Math.round((1-Math.max(0,Math.min(1,(dist(a,b)-80)/(Math.hypot(W,H)*.7-80))))*23);
 
@@ -68,6 +70,12 @@ function audio(){
   const delay=ac.createDelay(), fb=ac.createGain(), soft=ac.createBiquadFilter();
   delay.delayTime.value=.26;fb.gain.value=.32;soft.frequency.value=2000;
   bus.connect(delay);delay.connect(soft).connect(fb).connect(delay);soft.connect(comp);
+  /* دايرة الجيتار الإلكتريك: تشويه ثم فلتر سماعة */
+  drive=ac.createGain();drive.gain.value=3;
+  const shape=ac.createWaveShaper(), low=ac.createBiquadFilter(), high=ac.createBiquadFilter(), level=ac.createGain();
+  shape.curve=Float32Array.from({length:1024},(_,i)=>Math.tanh((i/512-1)*6));shape.oversample='4x';
+  high.type='highpass';high.frequency.value=90;low.frequency.value=3400;low.Q.value=1.2;level.gain.value=.22;
+  drive.connect(shape).connect(high).connect(low).connect(level).connect(bus);
   ac.resume();
 }
 function tone(note){
@@ -80,14 +88,15 @@ function tone(note){
   cache.set(note,buf);return buf;
 }
 function pluck(s,speed,x,y){
-  const force=Math.min(1,speed/1600);
+  const force=Math.min(1,speed/1600), t=ac.currentTime;
+  s.gain?.gain.setTargetAtTime(0,t,.03);
   const src=ac.createBufferSource(), tl=ac.createBiquadFilter(), vol=ac.createGain(), pan=ac.createStereoPanner();
-  src.buffer=tone(s.note);tl.frequency.value=1200+6500*force;vol.gain.value=.35+.65*force;
+  src.buffer=tone(s.note);tl.frequency.value=electric?5000:1200+6500*force;vol.gain.value=.35+.65*force;
   pan.pan.value=Math.max(-1,Math.min(1,x/W*2-1))*.6;
-  src.connect(tl).connect(vol).connect(pan).connect(bus);src.start();
-  s.hit=performance.now();s.force=.45+.55*force;
-  for(let i=0;i<12;i++)sparks.push({x,y,vx:(Math.random()-.5)*4,vy:-Math.random()*3,life:1,h:hue(s.note)});
-  if(sparks.length>150)sparks.splice(0,sparks.length-150);
+  src.connect(tl).connect(vol).connect(pan).connect(electric?drive:bus);src.start();
+  s.gain=vol;s.hit=performance.now();s.force=.45+.55*force;
+  for(let i=0;i<14;i++)sparks.push({x,y,vx:(Math.random()-.5)*9,vy:(Math.random()-.5)*9,life:1,h:hue(s.note)});
+  if(sparks.length>120)sparks.splice(0,sparks.length-120);
 }
 
 const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
@@ -105,7 +114,6 @@ function add(a,b,note){
 }
 function release(){if(draft&&dist(draft.a,draft.b)>=80)add(draft.a,draft.b,noteFor(draft.a,draft.b));draft=null}
 
-/* قراءة الإيد: كل لقطة جديدة من الكاميرا بتتقرا مرة واحدة */
 function read(list){
   const now=performance.now(), free=[...tracks];
   const sx=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*sx, h=v.videoHeight*sx;
@@ -119,7 +127,6 @@ function read(list){
     return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,pinch:r<(old?.pinch?.5:.3)};
   });
 }
-/* الحركة: بين اللقطات الإيد بتكمل في نفس اتجاهها، فتبان أسرع وأنعم */
 function hands(dt){
   const now=performance.now();
   for(const t of tracks){
@@ -146,49 +153,71 @@ function hands(dt){
       const key=t.id+'-'+k;
       if(t.pinch||draft){delete prev[key]}else sweep(key,p[k]);
       const tr=prev[key]?.trail||[];
-      tr.forEach((q,j)=>dot(q.x,q.y,.7*j,'#ffd48a22'));
-      dot(p[k].x,p[k].y,9,'#ff8fb855');dot(p[k].x,p[k].y,4,'#fff');
+      tr.forEach((q,j)=>dot(q.x,q.y,.7*j,'#7df9ff22'));
+      dot(p[k].x,p[k].y,9,'#7df9ff55');dot(p[k].x,p[k].y,4,'#fff');
     }
-    if(t.pinch)dot(t.pin.x,t.pin.y,22,'#ffd48a88');
+    if(t.pinch)dot(t.pin.x,t.pin.y,22,'#7df9ff88');
   }
 }
 function dot(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
-function line(s,now){
-  const{a,b}=s, age=now-s.hit, amp=s.hit?20*s.force*Math.exp(-age/650):0;
-  const dx=b.x-a.x, dy=b.y-a.y, L=Math.hypot(dx,dy)||1, h=hue(s.note);
-  g.beginPath();
-  for(let i=0;i<=40;i++){
-    const u=i/40, k=Math.sin(Math.PI*u)*Math.sin(age*.05)*amp;
-    g[i?'lineTo':'moveTo'](a.x+dx*u-dy/L*k,a.y+dy*u+dx/L*k);
+/* صاعقة: خط متكسّر بيتغيّر كل شوية، وبيهيج لما تلمسه */
+function bolt(a,b,amp,seed){
+  const dx=b.x-a.x, dy=b.y-a.y, L=Math.hypot(dx,dy)||1, n=Math.max(8,Math.min(30,Math.round(L/16))), pts=[];
+  for(let i=0;i<=n;i++){
+    const u=i/n, r=Math.sin(seed+i*127.1)*43758.5453, k=((r-Math.floor(r))*2-1)*amp*Math.min(1,Math.sin(Math.PI*u)*3);
+    pts.push({x:a.x+dx*u-dy/L*k,y:a.y+dy*u+dx/L*k});
   }
-  const grad=g.createLinearGradient(a.x,a.y,b.x+.1,b.y+.1);
-  grad.addColorStop(0,`hsl(${h},100%,75%)`);grad.addColorStop(.5,'#fff');grad.addColorStop(1,`hsl(${(h+320)%360},100%,75%)`);
-  g.lineCap='round';
-  for(const[width,color]of[[18+amp*1.5,`hsla(${h},100%,65%,.16)`],[8,`hsla(${h},100%,70%,.35)`],[3,grad]]){g.lineWidth=width;g.strokeStyle=color;g.stroke()}
-  for(const p of[a,b]){dot(p.x,p.y,11,`hsla(${h},100%,70%,.35)`);dot(p.x,p.y,5,'#fff')}
+  return pts;
+}
+function stroke(pts,width,color){
+  g.lineWidth=width;g.strokeStyle=color;g.beginPath();
+  pts.forEach((p,i)=>g[i?'lineTo':'moveTo'](p.x,p.y));g.stroke();
+}
+function line(s,now,index){
+  const{a,b}=s, amp=s.hit?s.force*Math.exp(-(now-s.hit)/600):0, h=hue(s.note);
+  const seed=Math.floor(now/(amp>.1?35:90))*13.7+index*91;
+  const main=bolt(a,b,4+amp*22,seed);
+  g.lineCap=g.lineJoin='round';g.globalCompositeOperation='lighter';
+  stroke(main,18+amp*26,`hsla(${h},100%,55%,${.1+amp*.14})`);
+  stroke(main,6+amp*5,`hsla(${h},100%,62%,.55)`);
+  stroke(main,2+amp*2,'#fff');
+  stroke(bolt(a,b,9+amp*34,seed+57),1,`hsla(${h},100%,75%,${.35+amp*.6})`);
+  if(amp>.15)for(let i=3;i<main.length-2;i+=5){
+    const p=main[i], end={x:p.x+Math.sin(seed+i)*60*amp,y:p.y+Math.cos(seed*1.7+i)*60*amp};
+    stroke(bolt(p,end,9,seed+i),1.3,`hsla(${h},100%,80%,${amp})`);
+  }
+  g.globalCompositeOperation='source-over';
+  for(const p of[a,b]){dot(p.x,p.y,12+amp*10,`hsla(${h},100%,65%,.35)`);dot(p.x,p.y,5,'#fff')}
 }
 function frame(){
   const now=performance.now(), dt=Math.max(1,Math.min(50,now-lastFrame));lastFrame=now;
   if(landmarker&&v.readyState>1&&v.currentTime!==lastT){lastT=v.currentTime;read(landmarker.detectForVideo(v,now).landmarks)}
   g.clearRect(0,0,W,H);
   if(landmarker)hands(dt);
-  for(const s of strings)line(s,now);
-  if(draft)line({a:draft.a,b:draft.b,note:noteFor(draft.a,draft.b),hit:0},now);
-  sparks=sparks.filter(p=>(p.life-=dt/800)>0);
-  for(const p of sparks){p.x+=p.vx*dt/16;p.y+=p.vy*dt/16;dot(p.x,p.y,3*p.life,`hsla(${p.h},100%,80%,${p.life})`)}
+  strings.forEach((s,i)=>line(s,now,i));
+  if(draft)line({a:draft.a,b:draft.b,note:noteFor(draft.a,draft.b),hit:0},now,99);
+  sparks=sparks.filter(p=>(p.life-=dt/450)>0);
+  g.lineWidth=1.5;
+  for(const p of sparks){
+    p.x+=p.vx*dt/16;p.y+=p.vy*dt/16;
+    g.strokeStyle=`hsla(${p.h},100%,82%,${p.life})`;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x-p.vx*3,p.y-p.vy*3);g.stroke();
+  }
   requestAnimationFrame(frame);
 }
 function begin(text){$('start').style.display='none';$('bar').style.display='flex';say(text);frame()}
 
+$('electric').onclick=()=>{
+  electric=!electric;$('electric').setAttribute('aria-pressed',electric);
+  say(electric?'صوت جيتار إلكتريك':'صوت أوتار هادي');
+};
 $('harp').onclick=()=>{
   strings=[];
-  for(let i=0;i<8;i++){const x=W*(.08+i*.12);add({x,y:H*.24},{x,y:H*.74},6+i)}
+  for(let i=0;i<8;i++){const x=W*(.08+i*.12);add({x,y:H*.24},{x,y:H*.72},6+i)}
   say('مرّر صوابعك على الأوتار');
 };
 $('go').onclick=async()=>{
   const b=$('go');b.disabled=true;$('touch').disabled=true;b.textContent='بنجهّز الكاميرا...';audio();
   try{
-    /* صورة أصغر = قراءة أسرع للإيد */
     v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:360},frameRate:{ideal:60}}});
     await v.play();
     const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
