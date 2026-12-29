@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>أوتار الهوا</title>
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14213d;--brass:#f2b134;--paper:#f7f9ff}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font-family:Tajawal,sans-serif}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+video{transform:scaleX(-1);opacity:.75}
+canvas{touch-action:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:16px;padding:32px;background:var(--ink);overflow:auto}
+h1{font:400 clamp(3.5rem,16vw,7rem)/1.1 Lalezar,sans-serif;color:var(--brass)}
+p{max-width:32ch;line-height:1.8;font-size:1.1rem}
+button{font:700 1.05rem Tajawal,sans-serif;border:0;border-radius:8px;padding:12px 22px;background:var(--brass);color:var(--ink);cursor:pointer}
+#bar{position:fixed;bottom:0;inset-inline:0;display:none;gap:8px;align-items:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:#14213dcc}
+#msg{flex:1;font-size:.95rem}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted></video>
+<canvas id="c"></canvas>
+<div id="start">
+  <h1>أوتار الهوا</h1>
+  <p>ضم الإبهام والسبابة في الإيدين وافرد المسافة بينهم، وبعدين سيب: الوتر هيفضل في الهوا. عدّي صباعك عليه يعزف.</p>
+  <p>الوتر الطويل صوته غليظ، والقصير رفيع.</p>
+  <button id="go">شغّل الكاميرا</button>
+  <button id="touch">جرّب باللمس من غير كاميرا</button>
+</div>
+<div id="bar"><span id="msg"></span><button id="undo">امسح آخر وتر</button><button id="clear">امسح الكل</button></div>
+<script type="module">
+const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
+let W,H,ac,out,landmarker,strings=[],draft=null,prev={},pinched=[],lastT=-1;
+function size(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',size);size();
+
+/* Karplus-Strong: ضوضاء قصيرة بتتكرر وتتنعّم فتطلع صوت وتر */
+const NOTES=[];for(let o=2;NOTES.length<24;o++)for(const s of[0,2,3,7,8])NOTES.push(440*2**((12*(o+1)+s-69)/12));
+NOTES.length=24;
+function pluck(s,speed){
+  const force=Math.min(1,speed/2000), sr=ac.sampleRate, N=Math.round(sr/NOTES[s.note]);
+  const buf=ac.createBuffer(1,sr*2,sr), d=buf.getChannelData(0);
+  let last=0;
+  for(let i=0;i<N;i++){last+=(Math.random()*2-1-last)*(.3+.7*force);d[i]=last}
+  for(let i=N;i<d.length;i++)d[i]=.498*(d[i-N]+d[i-N+1]);
+  const src=ac.createBufferSource(), vol=ac.createGain();
+  src.buffer=buf;vol.gain.value=.2+.8*force;src.connect(vol).connect(out);src.start();
+  s.hit=performance.now();
+}
+function audio(){ac=new AudioContext();out=ac.createDynamicsCompressor();out.connect(ac.destination);ac.resume()}
+
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+const crosses=(p,q,a,b)=>side(a,b,p)*side(a,b,q)<0&&side(p,q,a)*side(p,q,b)<0;
+function sweep(key,p){
+  const o=prev[key], now=performance.now();prev[key]={...p,t:now};
+  if(!o||now-o.t>150)return;
+  const speed=dist(o,p)/Math.max(.008,(now-o.t)/1000);
+  for(const s of strings)if(crosses(o,p,s.a,s.b)&&now-s.hit>90)pluck(s,speed);
+}
+function addString(a,b){
+  const len=dist(a,b), min=60, max=Math.hypot(W,H)*.75;
+  if(len<min)return;
+  const t=Math.min(1,(len-min)/(max-min));
+  strings.push({a,b,note:Math.round((1-t)*23),hit:0});
+  if(strings.length>10)strings.shift();
+}
+function hands(list){
+  const sx=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*sx, h=v.videoHeight*sx;
+  const pts=list.map(l=>l.map(p=>({x:(W-w)/2+(1-p.x)*w,y:(H-h)/2+p.y*h}))).sort((a,b)=>a[0].x-b[0].x);
+  const pins=pts.map((p,i)=>{
+    const r=dist(p[4],p[8])/dist(p[0],p[9]);
+    pinched[i]=r<(pinched[i]?.45:.28);
+    return pinched[i]?{x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2}:null;
+  });
+  if(pins[0]&&pins[1])draft={a:pins[0],b:pins[1]};
+  else if(draft){addString(draft.a,draft.b);draft=null}
+  pts.forEach((p,i)=>{
+    g.strokeStyle='#ff5a5f';g.lineWidth=2;g.fillStyle='#8dff8a';
+    for(const f of[1,5,9,13,17]){g.beginPath();g.moveTo(p[0].x,p[0].y);for(let k=f;k<f+4;k++)g.lineTo(p[k].x,p[k].y);g.stroke()}
+    for(const q of p){g.beginPath();g.arc(q.x,q.y,3.5,0,7);g.fill()}
+    for(const k of[4,8,12,16,20]){if(pinched[i]||draft)delete prev[i+'-'+k];else sweep(i+'-'+k,p[k])}
+  });
+}
+function line(a,b,age){
+  const amp=age<900?9*(1-age/900):0, dx=b.x-a.x, dy=b.y-a.y, L=Math.hypot(dx,dy)||1, k=Math.sin(age/12)*amp*2;
+  g.beginPath();g.moveTo(a.x,a.y);
+  g.quadraticCurveTo((a.x+b.x)/2-dy/L*k,(a.y+b.y)/2+dx/L*k,b.x,b.y);
+  g.shadowColor='#f2b134';g.shadowBlur=12+amp*2;g.strokeStyle='#fff6dc';g.lineWidth=3;g.stroke();g.shadowBlur=0;
+}
+let detected=[];
+function frame(){
+  g.clearRect(0,0,W,H);
+  if(landmarker&&v.readyState>1){
+    if(v.currentTime!==lastT){lastT=v.currentTime;detected=landmarker.detectForVideo(v,performance.now()).landmarks}
+    hands(detected);
+  }
+  const now=performance.now();
+  for(const s of strings)line(s.a,s.b,now-s.hit);
+  if(draft)line(draft.a,draft.b,999);
+  requestAnimationFrame(frame);
+}
+function begin(text){$('start').style.display='none';$('bar').style.display='flex';$('msg').textContent=text;frame()}
+
+$('go').onclick=async()=>{
+  const b=$('go');b.disabled=true;$('touch').disabled=true;b.textContent='بنجهّز الكاميرا...';audio();
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});
+    await v.play();
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const m=await import(base+'/vision_bundle.mjs');
+    const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
+    landmarker=await m.HandLandmarker.createFromOptions(files,{baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+    begin('ضم صوابعك في الإيدين وشد وتر');
+  }catch(e){
+    b.disabled=false;$('touch').disabled=false;b.textContent='جرّب تاني: اسمح بالكاميرا وتأكد من النت';
+    v.srcObject?.getTracks().forEach(t=>t.stop());
+  }
+};
+/* اللمس: اسحب في مكان فاضي لرسم وتر، واقطع وتر عشان تعزفه */
+$('touch').onclick=()=>{
+  audio();begin('اسحب ترسم وتر، واسحب فوقه تعزف');
+  let from=null,cut=false;
+  const at=e=>({x:e.clientX,y:e.clientY});
+  c.onpointerdown=e=>{from=at(e);cut=false;delete prev.m;sweep('m',from)};
+  c.onpointermove=e=>{
+    if(!from)return;
+    const p=at(e), o=prev.m;
+    if(o&&strings.some(s=>crosses(o,p,s.a,s.b))){cut=true;draft=null}
+    sweep('m',p);if(!cut)draft={a:from,b:p};
+  };
+  c.onpointerup=c.onpointercancel=()=>{if(draft)addString(draft.a,draft.b);draft=from=null};
+};
+$('undo').onclick=()=>strings.pop();
+$('clear').onclick=()=>strings=[];
+</script>
+</body>
+</html>
