@@ -46,7 +46,7 @@ option{background:var(--ink)}
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
 const TIERS=[{dpr:1,full:false,sparks:24},{dpr:1.25,full:false,sparks:60},{dpr:1.75,full:true,sparks:120}];
 let tier=(navigator.hardwareConcurrency||4)>4?1:0, checked=0;
-let W,H,ac,bus,drive,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastRead=0,cost=0,slow=16,lastFrame=performance.now(),NOTES,toast,uid=0;
+let W,H,ac,bus,cab,curve,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastRead=0,cost=0,slow=16,lastFrame=performance.now(),NOTES,toast,uid=0;
 function size(){
   const d=Math.min(TIERS[tier].dpr,devicePixelRatio||1), w=innerWidth, h=innerHeight;
   if(W)for(const s of strings)for(const p of[s.a,s.b]){p.x*=w/W;p.y*=h/H}
@@ -68,17 +68,19 @@ const noteFor=(a,b)=>Math.round((1-Math.max(0,Math.min(1,(dist(a,b)-70)/(Math.hy
 
 function audio(){
   ac=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
-  const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
+  /* الضاغط بيشتغل على العالي جداً بس، علشان الفرق بين الهادي والقوي يفضل باين */
+  const comp=ac.createDynamicsCompressor();comp.threshold.value=-8;comp.ratio.value=4;comp.connect(ac.destination);
   bus=ac.createGain();bus.gain.value=.85;bus.connect(comp);
   const ir=ac.createBuffer(2,ac.sampleRate*(tier?2:1),ac.sampleRate);
   for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3.2}
   const room=ac.createConvolver(), wet=ac.createGain();room.buffer=ir;wet.gain.value=.3;
   bus.connect(room).connect(wet).connect(comp);
-  drive=ac.createGain();drive.gain.value=3;
-  const shape=ac.createWaveShaper(), high=ac.createBiquadFilter(), low=ac.createBiquadFilter(), level=ac.createGain();
-  shape.curve=Float32Array.from({length:1024},(_,i)=>Math.tanh((i/512-1)*6));shape.oversample=tier?'4x':'2x';
-  high.type='highpass';high.frequency.value=90;low.frequency.value=3400;low.Q.value=1.2;level.gain.value=.22;
-  drive.connect(shape).connect(high).connect(low).connect(level).connect(bus);
+  /* سماعة الإلكتريك: كل نغمة بتتشوّه لوحدها وبعدين بيتظبط علوّها */
+  cab=ac.createBiquadFilter();cab.type='highpass';cab.frequency.value=90;
+  const low=ac.createBiquadFilter(), level=ac.createGain();
+  low.frequency.value=3400;low.Q.value=1.2;level.gain.value=.3;
+  cab.connect(low).connect(level).connect(bus);
+  curve=Float32Array.from({length:1024},(_,i)=>Math.tanh((i/512-1)*6));
   ac.resume();
 }
 function tone(note){
@@ -91,14 +93,23 @@ function tone(note){
   cache.set(note,buf);return buf;
 }
 function pluck(s,speed,x,y){
-  const force=Math.min(1,speed/(Math.max(W,H)*1.8)), t=ac.currentTime;
+  /* القوة من 0 (لمسة هادية) لـ 1 (ضربة سريعة)، منسوبة لحجم الشاشة */
+  const force=Math.max(0,Math.min(1,(speed/Math.max(W,H)-.15)/2.2)), t=ac.currentTime;
   if(ac.state!=='running')ac.resume();
   s.gain?.gain.setTargetAtTime(0,t,.04);
   const src=ac.createBufferSource(), tl=ac.createBiquadFilter(), vol=ac.createGain();
-  src.buffer=tone(s.note);tl.frequency.value=electric?5000:1400+6000*force;vol.gain.value=.4+.6*force;
-  src.connect(tl).connect(vol).connect(electric?drive:bus);src.start();
-  s.gain=vol;s.hit=performance.now();s.force=.45+.55*force;
-  for(let i=0;i<10;i++)sparks.push({x,y,vx:(Math.random()-.5)*9,vy:(Math.random()-.5)*9,life:1,h:hue(s.note)});
+  src.buffer=tone(s.note);
+  vol.gain.value=.07+1.1*force**1.5;
+  tl.frequency.value=electric?1500+5000*force:600+9000*force*force;
+  src.connect(tl);
+  if(electric){
+    const pre=ac.createGain(), shape=ac.createWaveShaper();
+    pre.gain.value=1+4*force;shape.curve=curve;shape.oversample=tier?'4x':'2x';
+    tl.connect(pre).connect(shape).connect(vol).connect(cab);
+  }else tl.connect(vol).connect(bus);
+  src.start();
+  s.gain=vol;s.hit=performance.now();s.force=.2+.8*force;
+  for(let i=0;i<3+force*14;i++)sparks.push({x,y,vx:(Math.random()-.5)*(4+force*12),vy:(Math.random()-.5)*(4+force*12),life:1,h:hue(s.note)});
   if(sparks.length>TIERS[tier].sparks)sparks.splice(0,sparks.length-TIERS[tier].sparks);
 }
 
@@ -106,10 +117,12 @@ const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
 const crosses=(p,q,a,b)=>side(a,b,p)*side(a,b,q)<0&&side(p,q,a)*side(p,q,b)<0;
 function sweep(key,p){
   const now=performance.now(), o=prev[key], fresh=o&&now-o.t<220;
-  prev[key]={x:p.x,y:p.y,t:now,trail:[...(fresh?o.trail:[]).slice(-7),{x:p.x,y:p.y}]};
+  prev[key]={x:p.x,y:p.y,t:now,v:0,trail:[...(fresh?o.trail:[]).slice(-7),{x:p.x,y:p.y}]};
   if(!fresh)return;
-  const speed=dist(o,p)/Math.max(.008,(now-o.t)/1000);
-  for(const s of strings)if(now-s.hit>100&&crosses(o,p,s.a,s.b))pluck(s,speed,p.x,p.y);
+  /* أعلى سرعة قريبة هي اللي بتتحسب، علشان الضربة السريعة ما تضيعش في التنعيم */
+  const speed=dist(o,p)/Math.max(.008,(now-o.t)/1000), peak=Math.max(speed,o.v*.8);
+  prev[key].v=peak;
+  for(const s of strings)if(now-s.hit>100&&crosses(o,p,s.a,s.b))pluck(s,peak,p.x,p.y);
 }
 function add(a,b,note){
   strings.push({a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},note,hit:0,force:0});
@@ -118,7 +131,6 @@ function add(a,b,note){
 const minLen=()=>Math.min(80,Math.min(W,H)*.18);
 function release(){if(draft&&dist(draft.a,draft.b)>=minLen())add(draft.a,draft.b,noteFor(draft.a,draft.b));draft=null}
 
-/* world: أبعاد الإيد الحقيقية بالتلات اتجاهات، فالضمّة ما تتأثرش بلفّة الإيد */
 function read(list,world){
   const now=performance.now(), free=[...tracks];
   const sx=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*sx, h=v.videoHeight*sx;
@@ -255,7 +267,6 @@ $('harp').onclick=()=>{
 $('go').onclick=async()=>{
   const b=$('go');b.disabled=true;$('touch').disabled=true;b.textContent='بنجهّز الكاميرا...';audio();
   try{
-    /* دقة أعلى = قراءة أدق للصوابع، والموقع بيقلل عدد القراءات لو الجهاز بطيء */
     v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}});
     await v.play();
     const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
