@@ -6,47 +6,61 @@
 <title>أوتار الهوا</title>
 <link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#14213d;--brass:#f2b134;--paper:#f7f9ff}
+:root{--ink:#0e1033;--gold:#ffc857;--rose:#ff5d8f;--sky:#4cc9f0;--paper:#f7f7ff}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font-family:Tajawal,sans-serif}
-video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-video{transform:scaleX(-1);opacity:.6}
+video,canvas,#shade{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+video{transform:scaleX(-1);opacity:.65;filter:saturate(.8)}
+#shade{pointer-events:none;background:radial-gradient(ellipse at center,transparent 40%,#0e1033e6)}
 canvas{touch-action:none}
-#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:16px;padding:32px;background:var(--ink);overflow:auto}
-h1{font:400 clamp(3.5rem,16vw,7rem)/1.1 Lalezar,sans-serif;color:var(--brass)}
-p{max-width:32ch;line-height:1.8;font-size:1.1rem}
-button{font:700 1.05rem Tajawal,sans-serif;border:0;border-radius:99px;padding:12px 22px;background:var(--brass);color:var(--ink);cursor:pointer}
-#bar{position:fixed;bottom:0;inset-inline:0;display:none;gap:8px;align-items:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#14213dee)}
-#msg{flex:1;font-size:.95rem}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:18px;padding:28px;overflow:auto;background:radial-gradient(circle at 15% 10%,#5a2a82,transparent 55%),radial-gradient(circle at 90% 90%,#135e7a,transparent 55%),var(--ink)}
+h1{font:400 clamp(3.8rem,18vw,8rem)/1.15 Lalezar,sans-serif;background:linear-gradient(100deg,var(--gold),var(--rose),var(--sky));-webkit-background-clip:text;background-clip:text;color:transparent}
+.demo{width:min(420px,100%);display:grid;gap:14px}
+.demo i{height:3px;border-radius:9px;background:var(--c);box-shadow:0 0 14px var(--c);animation:hum 1.8s ease-in-out infinite alternate}
+@keyframes hum{to{transform:translateY(5px) scaleX(.94)}}
+@media(prefers-reduced-motion:reduce){.demo i{animation:none}}
+p{max-width:34ch;line-height:1.9;font-size:1.1rem}
+button,select{font:700 1rem Tajawal,sans-serif;border:1px solid #ffffff30;border-radius:99px;padding:11px 18px;background:#ffffff18;color:var(--paper);cursor:pointer}
+option{background:var(--ink)}
+#go{background:linear-gradient(100deg,var(--gold),var(--rose));color:var(--ink);border:0;font-size:1.2rem;padding:15px 38px}
+#bar{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));inset-inline:10px;display:none;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px;border-radius:28px;background:#0e1033b3;backdrop-filter:blur(12px)}
+#msg{width:100%;text-align:center;font-size:.95rem}
 </style>
 </head>
 <body>
 <video id="v" playsinline muted></video>
+<div id="shade"></div>
 <canvas id="c"></canvas>
 <div id="start">
   <h1>أوتار الهوا</h1>
-  <p>ضم الإبهام والسبابة في الإيدين وافرد المسافة بينهم، وبعدين سيب: الوتر هيفضل في الهوا. عدّي صباعك عليه يعزف.</p>
-  <p>الوتر الطويل صوته غليظ، والقصير رفيع.</p>
+  <div class="demo" aria-hidden="true"><i style="--c:var(--gold)"></i><i style="--c:var(--rose);animation-delay:-.6s"></i><i style="--c:var(--sky);animation-delay:-1.2s"></i></div>
+  <p>ضم الإبهام والسبابة في الإيدين، افردهم وسيب: الوتر هيفضل في الهوا. عدّي صباعك عليه يعزف.</p>
   <button id="go">شغّل الكاميرا</button>
-  <button id="touch">جرّب باللمس من غير كاميرا</button>
+  <button id="touch">جرّب باللمس</button>
 </div>
-<div id="bar"><span id="msg"></span><button id="undo">امسح آخر وتر</button><button id="clear">امسح الكل</button></div>
+<div id="bar"><span id="msg"></span>
+  <select id="scale" aria-label="المقام"><option value="0,2,3,7,8">مقام هادي</option><option value="0,1,4,5,7,8,10">حجاز</option><option value="0,2,4,7,9">فرحان</option></select>
+  <button id="undo">امسح آخر وتر</button><button id="clear">امسح الكل</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
-let W,H,ac,bus,landmarker,strings=[],sparks=[],draft=null,prev={},pinched=[],smooth=[],detected=[],lastT=-1,lastPin=0,lastFrame=performance.now();
+let W,H,ac,bus,landmarker,strings=[],sparks=[],rings=[],draft=null,prev={},pinched=[],smooth=[],detected=[],lastT=-1,lastPin=0,lastFrame=performance.now(),NOTES,NAMES,steps;
 function size(){const d=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',size);size();
 
-const NOTES=[];for(let o=2;NOTES.length<24;o++)for(const s of[0,2,3,7,8])NOTES.push(440*2**((12*(o+1)+s-69)/12));
-NOTES.length=24;
-const NAMES=['C','D','E♭','G','A♭'];
-const hue=n=>Math.round(340+n*9)%360;
+const LABEL=['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
+function tune(){
+  steps=$('scale').value.split(',').map(Number);
+  NOTES=[];NAMES=[];
+  for(let i=0;i<24;i++){const m=36+12*Math.floor(i/steps.length)+steps[i%steps.length];NOTES.push(440*2**((m-69)/12));NAMES.push(LABEL[m%12])}
+}
+$('scale').onchange=tune;tune();
+const hue=n=>(42-n*11+360)%360;
+const noteFor=(a,b)=>Math.round((1-Math.max(0,Math.min(1,(dist(a,b)-60)/(Math.hypot(W,H)*.75-60))))*23);
 
 function audio(){
   ac=new AudioContext();
   const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
   bus=ac.createGain();bus.connect(comp);
-  /* صدى خفيف يدي إحساس بالمكان */
   const delay=ac.createDelay(), fb=ac.createGain(), soft=ac.createBiquadFilter();
   delay.delayTime.value=.23;fb.gain.value=.3;soft.frequency.value=2200;
   bus.connect(delay);delay.connect(soft).connect(fb).connect(delay);soft.connect(comp);
@@ -63,7 +77,8 @@ function pluck(s,speed,x,y){
   src.buffer=buf;vol.gain.value=.25+.7*force;pan.pan.value=Math.max(-1,Math.min(1,x/W*2-1))*.6;
   src.connect(vol).connect(pan).connect(bus);src.start();
   s.hit=performance.now();s.force=.4+.6*force;
-  for(let i=0;i<14;i++)sparks.push({x,y,vx:(Math.random()-.5)*5,vy:(Math.random()-.5)*5,life:1,h:hue(s.note)});
+  rings.push({x,y,life:1,h:hue(s.note)});
+  for(let i=0;i<18;i++)sparks.push({x,y,vx:(Math.random()-.5)*6,vy:(Math.random()-.7)*6,life:1,h:hue(s.note)});
 }
 
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -76,16 +91,13 @@ function sweep(key,p){
   for(const s of strings)if(now-s.hit>110&&crosses(o,p,s.a,s.b))pluck(s,speed,p.x,p.y);
 }
 function addString(a,b){
-  const len=dist(a,b), min=60, max=Math.hypot(W,H)*.75;
-  if(len<min)return;
-  const t=Math.min(1,(len-min)/(max-min));
-  strings.push({a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},note:Math.round((1-t)*23),hit:0,force:0});
+  if(dist(a,b)<60)return;
+  strings.push({a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},note:noteFor(a,b),hit:0,force:0});
   if(strings.length>10)strings.shift();
 }
 function hands(dt){
   const sx=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*sx, h=v.videoHeight*sx;
   const target=detected.map(l=>l.map(p=>({x:(W-w)/2+(1-p.x)*w,y:(H-h)/2+p.y*h}))).sort((a,b)=>a[0].x-b[0].x);
-  /* تنعيم: الحركة الصغيرة بتتفلتر والحركة السريعة بتتابع على طول */
   smooth=target.map((t,i)=>t.map((q,k)=>{
     const o=smooth.length===target.length?smooth[i][k]:q;
     const a=1-Math.pow(1-Math.min(.9,.25+dist(o,q)/90),dt/16.7);
@@ -100,26 +112,34 @@ function hands(dt){
   if(pins[0]&&pins[1]){draft={a:pins[0],b:pins[1]};lastPin=now}
   else if(draft&&now-lastPin>140){addString(draft.a,draft.b);draft=null}
   smooth.forEach((p,i)=>{
-    g.strokeStyle='#ffffff40';g.lineWidth=1.5;g.fillStyle='#fff';
+    g.strokeStyle='#ffffff30';g.lineWidth=1.5;
     for(const f of[1,5,9,13,17]){g.beginPath();g.moveTo(p[0].x,p[0].y);for(let k=f;k<f+4;k++)g.lineTo(p[k].x,p[k].y);g.stroke()}
     for(const k of[4,8,12,16,20]){
-      g.beginPath();g.arc(p[k].x,p[k].y,5,0,7);g.fill();
+      dot(p[k].x,p[k].y,11,'#4cc9f040');dot(p[k].x,p[k].y,4,'#fff');
       if(pinched[i]||draft)delete prev[i+'-'+k];else sweep(i+'-'+k,p[k]);
     }
+    if(pins[i])dot(pins[i].x,pins[i].y,16,'#ffc85790');
   });
 }
+function dot(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
 function line(s,now){
-  const{a,b}=s, age=now-s.hit, amp=s.hit?18*s.force*Math.exp(-age/550):0;
+  const{a,b}=s, age=now-s.hit, amp=s.hit?20*s.force*Math.exp(-age/600):0;
   const dx=b.x-a.x, dy=b.y-a.y, L=Math.hypot(dx,dy)||1, h=hue(s.note);
-  g.beginPath();
-  for(let i=0;i<=32;i++){
-    const u=i/32, k=Math.sin(Math.PI*u)*Math.sin(age*.055)*amp;
-    g[i?'lineTo':'moveTo'](a.x+dx*u-dy/L*k,a.y+dy*u+dx/L*k);
-  }
-  g.lineCap='round';
-  for(const[width,color]of[[16+amp,`hsla(${h},95%,60%,.14)`],[7,`hsla(${h},95%,62%,.55)`],[2.2,'#fff']]){g.lineWidth=width;g.strokeStyle=color;g.stroke()}
-  for(const p of[a,b]){g.beginPath();g.arc(p.x,p.y,6,0,7);g.fillStyle=`hsl(${h},95%,68%)`;g.fill()}
-  if(amp>1){g.fillStyle='#fff';g.font='700 18px Tajawal';g.textAlign='center';g.fillText(NAMES[s.note%5],(a.x+b.x)/2,(a.y+b.y)/2-22)}
+  const path=dir=>{
+    g.beginPath();
+    for(let i=0;i<=40;i++){
+      const u=i/40, k=Math.sin(Math.PI*u)*Math.sin(age*.055)*amp*dir;
+      g[i?'lineTo':'moveTo'](a.x+dx*u-dy/L*k,a.y+dy*u+dx/L*k);
+    }
+  };
+  g.lineCap='round';g.globalCompositeOperation='lighter';
+  path(1);
+  for(const[width,color]of[[20+amp,`hsla(${h},100%,60%,.12)`],[8,`hsla(${h},100%,62%,.5)`],[2.4,'#fff']]){g.lineWidth=width;g.strokeStyle=color;g.stroke()}
+  if(amp>2){path(-1);g.lineWidth=1.5;g.strokeStyle=`hsla(${h},100%,75%,.6)`;g.stroke()}
+  g.globalCompositeOperation='source-over';
+  for(const p of[a,b]){dot(p.x,p.y,11,`hsla(${h},100%,65%,.35)`);dot(p.x,p.y,5,`hsl(${h},100%,75%)`)}
+  const mx=(a.x+b.x)/2, my=(a.y+b.y)/2-24;
+  g.fillStyle=amp>2?'#fff':'#ffffff90';g.font=`700 ${16+amp/2}px Tajawal`;g.textAlign='center';g.fillText(NAMES[s.note],mx,my);
 }
 function frame(){
   const now=performance.now(), dt=Math.min(50,now-lastFrame);lastFrame=now;
@@ -129,9 +149,11 @@ function frame(){
     hands(dt);
   }
   for(const s of strings)line(s,now);
-  if(draft)line({a:draft.a,b:draft.b,note:Math.max(0,Math.round((1-Math.min(1,(dist(draft.a,draft.b)-60)/(Math.hypot(W,H)*.75-60)))*23)),hit:0},now);
-  sparks=sparks.filter(p=>(p.life-=dt/600)>0);
-  for(const p of sparks){p.x+=p.vx;p.y+=p.vy;g.fillStyle=`hsla(${p.h},100%,75%,${p.life})`;g.beginPath();g.arc(p.x,p.y,3*p.life,0,7);g.fill()}
+  if(draft)line({a:draft.a,b:draft.b,note:noteFor(draft.a,draft.b),hit:0},now);
+  rings=rings.filter(r=>(r.life-=dt/450)>0);
+  for(const r of rings){g.beginPath();g.arc(r.x,r.y,8+(1-r.life)*55,0,7);g.lineWidth=3*r.life;g.strokeStyle=`hsla(${r.h},100%,70%,${r.life})`;g.stroke()}
+  sparks=sparks.filter(p=>(p.life-=dt/700)>0);
+  for(const p of sparks){p.x+=p.vx*dt/16;p.y+=p.vy*dt/16;p.vy+=.12*dt/16;dot(p.x,p.y,3*p.life,`hsla(${p.h},100%,75%,${p.life})`)}
   requestAnimationFrame(frame);
 }
 function begin(text){$('start').style.display='none';$('bar').style.display='flex';$('msg').textContent=text;frame()}
