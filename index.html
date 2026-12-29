@@ -63,6 +63,7 @@ function tune(){
 $('scale').onchange=tune;tune();
 const hue=n=>185+n*4;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const dist3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const noteFor=(a,b)=>Math.round((1-Math.max(0,Math.min(1,(dist(a,b)-70)/(Math.hypot(W,H)*.7-70))))*23);
 
 function audio(){
@@ -117,16 +118,17 @@ function add(a,b,note){
 const minLen=()=>Math.min(80,Math.min(W,H)*.18);
 function release(){if(draft&&dist(draft.a,draft.b)>=minLen())add(draft.a,draft.b,noteFor(draft.a,draft.b));draft=null}
 
-function read(list){
+/* world: أبعاد الإيد الحقيقية بالتلات اتجاهات، فالضمّة ما تتأثرش بلفّة الإيد */
+function read(list,world){
   const now=performance.now(), free=[...tracks];
   const sx=Math.max(W/v.videoWidth,H/v.videoHeight), w=v.videoWidth*sx, h=v.videoHeight*sx;
-  tracks=list.map(l=>{
+  tracks=list.map((l,j)=>{
     const t=l.map(p=>({x:(W-w)/2+(1-p.x)*w,y:(H-h)/2+p.y*h}));
     let best=-1,bd=W*.4;
     free.forEach((o,i)=>{const d=dist(o.raw[0],t[0]);if(d<bd){bd=d;best=i}});
     const old=best<0?null:free.splice(best,1)[0], gap=old?Math.max(16,now-old.t):33;
     const vel=t.map((q,k)=>old?{x:(old.vel[k].x+(q.x-old.raw[k].x)/gap)/2,y:(old.vel[k].y+(q.y-old.raw[k].y)/gap)/2}:{x:0,y:0});
-    const r=dist(t[4],t[8])/dist(t[0],t[9]);
+    const m=world[j], r=dist3(m[4],m[8])/dist3(m[0],m[9]);
     return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,pinch:r<(old?.pinch?.5:.3)};
   });
 }
@@ -158,10 +160,9 @@ function hands(dt){
     if(t.pinch)dot(t.pin.x,t.pin.y,20,'#7df9ff88');
   }
 }
-/* هيكل الإيد: كف شفاف، لون لكل صباع، ومفاصل منوّرة */
 const COLORS=[320,265,215,185,160];
 function skeleton(p,now){
-  const unit=Math.max(.6,Math.min(1.6,dist(p[0],p[9])/90));
+  const unit=Math.max(.6,Math.min(1.6,Math.max(dist(p[0],p[9]),dist(p[5],p[17])*1.3)/90));
   g.lineCap=g.lineJoin='round';
   g.beginPath();[0,1,5,9,13,17].forEach((k,i)=>g[i?'lineTo':'moveTo'](p[k].x,p[k].y));g.closePath();
   const palm=g.createLinearGradient(p[0].x,p[0].y,p[9].x+.1,p[9].y+.1);
@@ -169,7 +170,6 @@ function skeleton(p,now){
   g.fillStyle=palm;g.fill();g.strokeStyle='#bfe9ff66';g.lineWidth=1.5*unit;g.stroke();
   COLORS.forEach((h,f)=>{
     const chain=[0,1,2,3,4].map(i=>i?p[f*4+i]:p[0]);
-    /* الوصلات بتبقى أرفع كل ما نقرب من طرف الصباع */
     for(let i=1;i<5;i++){
       const a=chain[i-1], b=chain[i], w=(6-i)*unit;
       g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);
@@ -225,8 +225,8 @@ function frame(){
   adapt(now,dt);
   if(landmarker&&v.readyState>1&&v.currentTime!==lastT&&now-lastRead>=Math.min(90,cost*1.6)){
     lastT=v.currentTime;lastRead=now;
-    const found=landmarker.detectForVideo(v,now).landmarks;
-    cost+=(performance.now()-now-cost)*.1;read(found);
+    const found=landmarker.detectForVideo(v,now);
+    cost+=(performance.now()-now-cost)*.1;read(found.landmarks,found.worldLandmarks);
   }
   g.clearRect(0,0,W,H);
   strings.forEach((s,i)=>line(s,now,i));
@@ -255,12 +255,13 @@ $('harp').onclick=()=>{
 $('go').onclick=async()=>{
   const b=$('go');b.disabled=true;$('touch').disabled=true;b.textContent='بنجهّز الكاميرا...';audio();
   try{
-    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480},height:{ideal:360},frameRate:{ideal:30}}});
+    /* دقة أعلى = قراءة أدق للصوابع، والموقع بيقلل عدد القراءات لو الجهاز بطيء */
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}}});
     await v.play();
     const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
     const m=await import(base+'/vision_bundle.mjs');
     const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
-    const make=delegate=>m.HandLandmarker.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4});
+    const make=delegate=>m.HandLandmarker.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.4,minHandPresenceConfidence:.5,minTrackingConfidence:.5});
     landmarker=await make('GPU').catch(()=>make('CPU'));
     begin('ضم صباعين واسحب، أو دوس «قيثارة جاهزة»');
   }catch(e){
