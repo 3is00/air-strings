@@ -33,7 +33,7 @@ option{background:var(--ink)}
 <div id="msg" role="status"></div>
 <div id="start">
   <h1>أوتار الهوا</h1>
-  <p>اعزف بإيديك على صواعق الكهربا. ضم صباعين، اسحب، وسيب.</p>
+  <p>الصباع المفرود بيعزف، والمتني ساكت. اقفل قبضتك تكتم الصوت.</p>
   <button id="go">شغّل الكاميرا</button>
   <button id="touch">جرّب باللمس</button>
 </div>
@@ -44,13 +44,14 @@ option{background:var(--ink)}
   <button id="undo">تراجع</button><button id="clear">مسح</button></div>
 <script type="module">
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
+const layer=document.createElement('canvas'), h2=layer.getContext('2d');
 const TIERS=[{dpr:1,full:false,sparks:24},{dpr:1.25,full:false,sparks:60},{dpr:1.75,full:true,sparks:120}];
 let tier=(navigator.hardwareConcurrency||4)>4?1:0, checked=0;
 let W,H,ac,bus,cab,curve,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastRead=0,cost=0,slow=16,lastFrame=performance.now(),NOTES,toast,uid=0;
 function size(){
   const d=Math.min(TIERS[tier].dpr,devicePixelRatio||1), w=innerWidth, h=innerHeight;
   if(W)for(const s of strings)for(const p of[s.a,s.b]){p.x*=w/W;p.y*=h/H}
-  W=w;H=h;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);
+  W=w;H=h;c.width=layer.width=W*d;c.height=layer.height=H*d;g.setTransform(d,0,0,d,0,0);h2.setTransform(d,0,0,d,0,0);
 }
 addEventListener('resize',size);size();
 function say(t){$('msg').textContent=t;$('msg').style.opacity=1;clearTimeout(toast);toast=setTimeout(()=>$('msg').style.opacity=0,3500)}
@@ -68,14 +69,12 @@ const noteFor=(a,b)=>Math.round((1-Math.max(0,Math.min(1,(dist(a,b)-70)/(Math.hy
 
 function audio(){
   ac=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
-  /* الضاغط بيشتغل على العالي جداً بس، علشان الفرق بين الهادي والقوي يفضل باين */
   const comp=ac.createDynamicsCompressor();comp.threshold.value=-8;comp.ratio.value=4;comp.connect(ac.destination);
   bus=ac.createGain();bus.gain.value=.85;bus.connect(comp);
   const ir=ac.createBuffer(2,ac.sampleRate*(tier?2:1),ac.sampleRate);
   for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3.2}
   const room=ac.createConvolver(), wet=ac.createGain();room.buffer=ir;wet.gain.value=.3;
   bus.connect(room).connect(wet).connect(comp);
-  /* سماعة الإلكتريك: كل نغمة بتتشوّه لوحدها وبعدين بيتظبط علوّها */
   cab=ac.createBiquadFilter();cab.type='highpass';cab.frequency.value=90;
   const low=ac.createBiquadFilter(), level=ac.createGain();
   low.frequency.value=3400;low.Q.value=1.2;level.gain.value=.3;
@@ -93,7 +92,6 @@ function tone(note){
   cache.set(note,buf);return buf;
 }
 function pluck(s,speed,x,y){
-  /* القوة من 0 (لمسة هادية) لـ 1 (ضربة سريعة)، منسوبة لحجم الشاشة */
   const force=Math.max(0,Math.min(1,(speed/Math.max(W,H)-.15)/2.2)), t=ac.currentTime;
   if(ac.state!=='running')ac.resume();
   s.gain?.gain.setTargetAtTime(0,t,.04);
@@ -112,17 +110,27 @@ function pluck(s,speed,x,y){
   for(let i=0;i<3+force*14;i++)sparks.push({x,y,vx:(Math.random()-.5)*(4+force*12),vy:(Math.random()-.5)*(4+force*12),life:1,h:hue(s.note)});
   if(sparks.length>TIERS[tier].sparks)sparks.splice(0,sparks.length-TIERS[tier].sparks);
 }
+/* كتم كل الأوتار اللي بترن */
+function mute(){
+  let any=false;
+  for(const s of strings)if(s.gain){s.gain.gain.setTargetAtTime(0,ac.currentTime,.05);s.gain=null;s.hit=0;any=true}
+  if(any)say('كتم');
+}
 
 const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
 const crosses=(p,q,a,b)=>side(a,b,p)*side(a,b,q)<0&&side(p,q,a)*side(p,q,b)<0;
+/* كل صباع ليه مهلة لوحده على كل وتر: صباعين ورا بعض يعزفوا، ورعشة صباع واحد ما تكررش النغمة */
 function sweep(key,p){
   const now=performance.now(), o=prev[key], fresh=o&&now-o.t<220;
   prev[key]={x:p.x,y:p.y,t:now,v:0,trail:[...(fresh?o.trail:[]).slice(-7),{x:p.x,y:p.y}]};
   if(!fresh)return;
-  /* أعلى سرعة قريبة هي اللي بتتحسب، علشان الضربة السريعة ما تضيعش في التنعيم */
   const speed=dist(o,p)/Math.max(.008,(now-o.t)/1000), peak=Math.max(speed,o.v*.8);
   prev[key].v=peak;
-  for(const s of strings)if(now-s.hit>100&&crosses(o,p,s.a,s.b))pluck(s,peak,p.x,p.y);
+  for(const s of strings){
+    if(!crosses(o,p,s.a,s.b))continue;
+    const last=(s.by??={})[key]||0;
+    if(now-last>160&&now-s.hit>35){s.by[key]=now;pluck(s,peak,p.x,p.y)}
+  }
 }
 function add(a,b,note){
   strings.push({a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},note,hit:0,force:0});
@@ -140,8 +148,11 @@ function read(list,world){
     free.forEach((o,i)=>{const d=dist(o.raw[0],t[0]);if(d<bd){bd=d;best=i}});
     const old=best<0?null:free.splice(best,1)[0], gap=old?Math.max(16,now-old.t):33;
     const vel=t.map((q,k)=>old?{x:(old.vel[k].x+(q.x-old.raw[k].x)/gap)/2,y:(old.vel[k].y+(q.y-old.raw[k].y)/gap)/2}:{x:0,y:0});
-    const m=world[j], r=dist3(m[4],m[8])/dist3(m[0],m[9]);
-    return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,pinch:r<(old?.pinch?.5:.3)};
+    const m=world[j], pinch=dist3(m[4],m[8])/dist3(m[0],m[9])<(old?.pinch?.5:.3);
+    /* الصباع مفرود لو طرفه أبعد عن الرسغ من مفصله الأوسط */
+    const open=[8,12,16,20].map((k,i)=>dist3(m[k],m[0])>dist3(m[k-2],m[0])*(old?.open[i]?1.02:1.15));
+    const fist=!pinch&&!open.some(Boolean), since=fist?old?.since||now:0;
+    return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,pinch,open,since};
   });
 }
 function hands(dt){
@@ -161,40 +172,55 @@ function hands(dt){
     if(draft&&dist(draft.b,pins[0])<W*.4)draft.b=pins[0];else draft={a:pins[0],b:pins[0]};
     lastPin=now;
   }else if(draft&&now-lastPin>180)release();
+  glove();
   for(const t of tracks){
-    skeleton(t.p,now);
-    for(const k of[4,8,12,16,20]){
-      const key=t.id+'-'+k;
-      if(t.pinch||draft){delete prev[key]}else sweep(key,t.p[k]);
-      const tr=prev[key]?.trail||[];
-      for(let j=1;j<tr.length;j++){g.beginPath();g.moveTo(tr[j-1].x,tr[j-1].y);g.lineTo(tr[j].x,tr[j].y);g.lineWidth=j;g.strokeStyle=`hsla(${COLORS[k/4-1]},100%,70%,${j/24})`;g.stroke()}
-    }
+    if(t.since&&now-t.since>220)mute();
+    [8,12,16,20].forEach((k,i)=>{
+      const key=t.id+'-'+k, q=t.p[k], h=COLORS[i];
+      if(t.pinch||draft||!t.open[i]){delete prev[key];dot(q.x,q.y,4,'#ffffff55');return}
+      sweep(key,q);
+      const tr=prev[key].trail;
+      for(let j=1;j<tr.length;j++){g.beginPath();g.moveTo(tr[j-1].x,tr[j-1].y);g.lineTo(tr[j].x,tr[j].y);g.lineWidth=j;g.strokeStyle=`hsla(${h},100%,70%,${j/20})`;g.stroke()}
+      dot(q.x,q.y,15,`hsla(${h},100%,65%,.3)`);dot(q.x,q.y,6,'#fff');
+    });
     if(t.pinch)dot(t.pin.x,t.pin.y,20,'#7df9ff88');
   }
 }
-const COLORS=[320,265,215,185,160];
-function skeleton(p,now){
-  const unit=Math.max(.6,Math.min(1.6,Math.max(dist(p[0],p[9]),dist(p[5],p[17])*1.3)/90));
-  g.lineCap=g.lineJoin='round';
-  g.beginPath();[0,1,5,9,13,17].forEach((k,i)=>g[i?'lineTo':'moveTo'](p[k].x,p[k].y));g.closePath();
-  const palm=g.createLinearGradient(p[0].x,p[0].y,p[9].x+.1,p[9].y+.1);
-  palm.addColorStop(0,'#8b7bff55');palm.addColorStop(1,'#7df9ff14');
-  g.fillStyle=palm;g.fill();g.strokeStyle='#bfe9ff66';g.lineWidth=1.5*unit;g.stroke();
-  COLORS.forEach((h,f)=>{
-    const chain=[0,1,2,3,4].map(i=>i?p[f*4+i]:p[0]);
-    for(let i=1;i<5;i++){
-      const a=chain[i-1], b=chain[i], w=(6-i)*unit;
-      g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);
-      g.strokeStyle=`hsla(${h},100%,62%,.22)`;g.lineWidth=w*3;g.stroke();
-      g.strokeStyle=`hsl(${h},100%,68%)`;g.lineWidth=w;g.stroke();
-      if(tier){g.strokeStyle='#ffffffcc';g.lineWidth=1;g.stroke()}
-    }
-    for(let i=1;i<4;i++){const q=chain[i];dot(q.x,q.y,4*unit,'#050817');dot(q.x,q.y,2.2*unit,'#fff')}
-    const tip=chain[4], beat=1+Math.sin(now/260+f)*.15;
-    dot(tip.x,tip.y,13*unit*beat,`hsla(${h},100%,65%,.28)`);dot(tip.x,tip.y,5*unit,'#fff');
-    g.beginPath();g.arc(tip.x,tip.y,9*unit*beat,0,7);g.strokeStyle=`hsl(${h},100%,75%)`;g.lineWidth=1.5;g.stroke();
-  });
-  dot(p[0].x,p[0].y,9*unit,'#8b7bff99');dot(p[0].x,p[0].y,4*unit,'#fff');
+const COLORS=[290,245,200,170];
+/* قفاز نيون: شكل الإيد كله كقطعة واحدة بإطار منوّر */
+function shape(p,extra){
+  const u=Math.max(dist(p[0],p[9]),dist(p[5],p[17])*1.3);
+  h2.lineCap=h2.lineJoin='round';
+  h2.beginPath();[0,1,2,5,9,13,17].forEach((k,i)=>h2[i?'lineTo':'moveTo'](p[k].x,p[k].y));h2.closePath();
+  h2.lineWidth=Math.max(1,u*.24+extra);h2.fill();h2.stroke();
+  for(let f=0;f<5;f++)for(let i=1;i<4;i++){
+    const a=p[f*4+i], b=p[f*4+i+1];
+    h2.lineWidth=Math.max(1,u*(f?.22:.27)*(1-i*.11)+extra);
+    h2.beginPath();h2.moveTo(a.x,a.y);h2.lineTo(b.x,b.y);h2.stroke();
+    if(i===1&&f){h2.beginPath();h2.moveTo(p[0].x,p[0].y);h2.lineTo(a.x,a.y);h2.stroke()}
+  }
+}
+function glove(){
+  if(!tracks.length)return;
+  h2.clearRect(0,0,W,H);
+  for(const t of tracks){
+    const p=t.p, grad=h2.createLinearGradient(p[0].x,p[0].y,p[12].x+.1,p[12].y+.1);
+    grad.addColorStop(0,'#8b7bff');grad.addColorStop(1,'#7df9ff');
+    h2.fillStyle=h2.strokeStyle=grad;
+    shape(p,5);
+    h2.globalCompositeOperation='destination-out';h2.fillStyle=h2.strokeStyle='#000';shape(p,-1);
+    h2.globalCompositeOperation='source-over';
+    h2.globalAlpha=.22;h2.fillStyle=h2.strokeStyle=grad;shape(p,-1);h2.globalAlpha=1;
+  }
+  g.save();
+  if(TIERS[tier].full){g.shadowColor='#7df9ff';g.shadowBlur=18}
+  g.drawImage(layer,0,0,W,H);g.restore();
+  for(const{p}of tracks){
+    g.strokeStyle='#ffffff55';g.lineWidth=1.2;g.beginPath();
+    for(const f of[1,5,9,13,17]){g.moveTo(p[0].x,p[0].y);for(let k=f;k<f+4;k++)g.lineTo(p[k].x,p[k].y)}
+    g.stroke();
+    for(let k=0;k<21;k++)if(k%4||!k)dot(p[k].x,p[k].y,2.5,'#fff');
+  }
 }
 function dot(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
 function bolt(a,b,amp,seed){
@@ -274,14 +300,14 @@ $('go').onclick=async()=>{
     const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
     const make=delegate=>m.HandLandmarker.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.4,minHandPresenceConfidence:.5,minTrackingConfidence:.5});
     landmarker=await make('GPU').catch(()=>make('CPU'));
-    begin('ضم صباعين واسحب، أو دوس «قيثارة جاهزة»');
+    $('harp').click();begin('الصباع المفرود بيعزف، والقبضة بتكتم');
   }catch(e){
     b.disabled=false;$('touch').disabled=false;b.textContent='جرّب تاني: اسمح بالكاميرا وتأكد من النت';
     v.srcObject?.getTracks().forEach(t=>t.stop());
   }
 };
 $('touch').onclick=()=>{
-  audio();begin('اسحب ترسم وتر، واسحب فوقه تعزف');$('harp').click();
+  audio();$('harp').click();begin('اسحب ترسم وتر، واسحب فوقه تعزف');
   let from=null,cut=false;
   const at=e=>({x:e.clientX,y:e.clientY});
   c.onpointerdown=e=>{from=at(e);cut=false;delete prev.m;sweep('m',from)};
