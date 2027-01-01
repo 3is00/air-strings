@@ -33,7 +33,7 @@ option{background:var(--ink)}
 <div id="msg" role="status"></div>
 <div id="start">
   <h1>أوتار الهوا</h1>
-  <p>اعزف بإيديك على صواعق الكهربا. ضم صباعين، اسحب، وسيب.</p>
+  <p>اعزف بإيديك على صواعق الكهربا. ضم صباعين، اسحب، وسيب. امسك طرف الوتر تعدّله، وقرّب الطرفين تمسحه.</p>
   <button id="go">شغّل الكاميرا</button>
   <button id="touch">جرّب باللمس</button>
 </div>
@@ -46,7 +46,7 @@ option{background:var(--ink)}
 const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
 const TIERS=[{dpr:1,full:false,sparks:24},{dpr:1.25,full:false,sparks:60},{dpr:1.75,full:true,sparks:120}];
 let tier=(navigator.hardwareConcurrency||4)>4?1:0, checked=0;
-let W,H,ac,bus,cab,curve,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],cache=new Map(),lastT=-1,lastPin=0,lastRead=0,cost=0,slow=16,lastFrame=performance.now(),NOTES,toast,uid=0;
+let W,H,ac,bus,cab,curve,electric=false,landmarker,strings=[],sparks=[],draft=null,prev={},tracks=[],rings=[],cache=new Map(),lastT=-1,lastPin=0,lastRead=0,cost=0,slow=16,lastFrame=performance.now(),NOTES,toast,uid=0;
 function size(){
   const d=Math.min(TIERS[tier].dpr,devicePixelRatio||1), w=innerWidth, h=innerHeight;
   if(W)for(const s of strings)for(const p of[s.a,s.b]){p.x*=w/W;p.y*=h/H}
@@ -99,6 +99,7 @@ function pluck(s,speed,x,y){
   s.gain?.gain.setTargetAtTime(0,t,.04);
   const src=ac.createBufferSource(), tl=ac.createBiquadFilter(), vol=ac.createGain();
   src.buffer=tone(s.note);
+  src.playbackRate.value=NOTES[s.note]*(Math.round(ac.sampleRate/NOTES[s.note])-.5)/ac.sampleRate;
   vol.gain.value=.07+1.1*force**1.5;
   tl.frequency.value=electric?1500+5000*force:600+9000*force*force;
   src.connect(tl);
@@ -109,6 +110,9 @@ function pluck(s,speed,x,y){
   }else tl.connect(vol).connect(bus);
   src.start();
   s.gain=vol;s.hit=performance.now();s.force=.2+.8*force;
+  rings.push({x,y,life:1,h:hue(s.note)});if(rings.length>12)rings.shift();
+  const octave=$('scale').value.split(',').length;
+  for(const o of strings)if(o!==s&&(o.note-s.note)%octave===0){o.hit=s.hit-500;o.force=s.force*.8}
   for(let i=0;i<3+force*14;i++)sparks.push({x,y,vx:(Math.random()-.5)*(4+force*12),vy:(Math.random()-.5)*(4+force*12),life:1,h:hue(s.note)});
   if(sparks.length>TIERS[tier].sparks)sparks.splice(0,sparks.length-TIERS[tier].sparks);
 }
@@ -129,6 +133,21 @@ function add(a,b,note){
   if(ac)tone(note);if(strings.length>12)strings.shift();
 }
 const minLen=()=>Math.min(80,Math.min(W,H)*.18);
+function endpoint(p){
+  let best=null,d=36;
+  for(const s of strings)for(const k of['a','b']){const q=dist(p,s[k]);if(q<d){d=q;best={s,k}}}
+  return best;
+}
+function drag(grab,p){
+  const{s,k}=grab;s[k].x=p.x;s[k].y=p.y;
+  const n=noteFor(s.a,s.b);
+  if(n!==s.note){s.note=n;if(ac)pluck(s,Math.max(W,H),p.x,p.y)}
+}
+function drop(grab){
+  if(!strings.includes(grab.s))return;
+  if(dist(grab.s.a,grab.s.b)<minLen())strings=strings.filter(s=>s!==grab.s);
+  else pluck(grab.s,Math.max(W,H),grab.s[grab.k].x,grab.s[grab.k].y);
+}
 function release(){if(draft&&dist(draft.a,draft.b)>=minLen())add(draft.a,draft.b,noteFor(draft.a,draft.b));draft=null}
 
 function read(list,world){
@@ -141,8 +160,9 @@ function read(list,world){
     const old=best<0?null:free.splice(best,1)[0], gap=old?Math.max(16,now-old.t):33;
     const vel=t.map((q,k)=>old?{x:(old.vel[k].x+(q.x-old.raw[k].x)/gap)/2,y:(old.vel[k].y+(q.y-old.raw[k].y)/gap)/2}:{x:0,y:0});
     const m=world[j], r=dist3(m[4],m[8])/dist3(m[0],m[9]);
-    return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,pinch:r<(old?.pinch?.5:.3)};
+    return{id:old?old.id:++uid,raw:t,vel,t:now,p:old?old.p:t,grab:old?.grab,was:old?.was,pinch:r<(old?.pinch?.5:.3)};
   });
+  for(const o of free)if(o.grab)drop(o.grab);
 }
 function hands(dt){
   const now=performance.now();
@@ -155,12 +175,21 @@ function hands(dt){
     });
     t.pin={x:(t.p[4].x+t.p[8].x)/2,y:(t.p[4].y+t.p[8].y)/2};
   }
-  const pins=tracks.filter(t=>t.pinch).map(t=>t.pin);
-  if(pins.length>1){draft={a:pins[0],b:pins[1],two:true};lastPin=now}
+  for(const t of tracks){
+    if(t.pinch&&!t.was&&!draft)t.grab=endpoint(t.pin);
+    t.was=t.pinch;
+    if(t.grab){
+      if(!strings.includes(t.grab.s))t.grab=null;
+      else if(t.pinch)drag(t.grab,t.pin);
+      else{drop(t.grab);t.grab=null}
+    }
+  }
+  const pins=tracks.filter(t=>t.pinch&&!t.grab).map(t=>t.pin);
+  if(pins.length>1){draft={a:pins[0],b:pins[1],two:true,n:2};lastPin=now}
   else if(pins.length&&!draft?.two){
-    if(draft&&dist(draft.b,pins[0])<W*.4)draft.b=pins[0];else draft={a:pins[0],b:pins[0]};
+    if(draft&&dist(draft.b,pins[0])<W*.4)draft.b=pins[0];else draft={a:pins[0],b:pins[0],n:1};
     lastPin=now;
-  }else if(draft&&now-lastPin>180)release();
+  }else if(draft&&now-lastPin>180){if(tracks.length>=draft.n)release();else draft=null}
   for(const t of tracks){
     skeleton(t.p,now);
     for(const k of[4,8,12,16,20]){
@@ -245,6 +274,8 @@ function frame(){
   if(draft)line({a:draft.a,b:draft.b,note:noteFor(draft.a,draft.b),hit:0},now,99);
   if(landmarker)hands(dt);
   sparks=sparks.filter(p=>(p.life-=dt/450)>0);
+  rings=rings.filter(r=>(r.life-=dt/550)>0);
+  for(const r of rings){g.beginPath();g.arc(r.x,r.y,8+(1-r.life**2)*60,0,7);g.lineWidth=3*r.life;g.strokeStyle=`hsla(${r.h},100%,75%,${r.life})`;g.stroke()}
   g.lineWidth=1.5;
   for(const p of sparks){
     p.x+=p.vx*dt/16;p.y+=p.vy*dt/16;
@@ -282,16 +313,17 @@ $('go').onclick=async()=>{
 };
 $('touch').onclick=()=>{
   audio();begin('اسحب ترسم وتر، واسحب فوقه تعزف');$('harp').click();
-  let from=null,cut=false;
+  let from=null,cut=false,grab=null;
   const at=e=>({x:e.clientX,y:e.clientY});
-  c.onpointerdown=e=>{from=at(e);cut=false;delete prev.m;sweep('m',from)};
+  c.onpointerdown=e=>{from=at(e);cut=false;delete prev.m;grab=endpoint(from);if(!grab)sweep('m',from)};
   c.onpointermove=e=>{
     if(!from)return;
     const p=at(e), o=prev.m;
+    if(grab){drag(grab,p);return}
     if(o&&strings.some(s=>crosses(o,p,s.a,s.b))){cut=true;draft=null}
     sweep('m',p);if(!cut)draft={a:from,b:p};
   };
-  c.onpointerup=c.onpointercancel=()=>{release();from=null};
+  c.onpointerup=c.onpointercancel=()=>{if(grab)drop(grab);else release();grab=from=null};
 };
 $('undo').onclick=()=>strings.pop();
 $('clear').onclick=()=>strings=[];
